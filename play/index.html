@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bee run</title>
+<meta name="description" content="A small runner: hop a bee from flower to flower, collect pollen and dodge the wasps.">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 16px;
+    background: #1a1446; color: #fff4dc; font: 16px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .game { position: relative; width: min(100%, calc((100dvh - 110px) * 16 / 9), 1200px); aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; }
+  canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; touch-action: none; cursor: pointer; }
+  .score { position: absolute; top: 3%; left: 3%; right: 3%; display: flex; justify-content: space-between; pointer-events: none;
+    font-weight: 700; font-size: clamp(14px, 2.4vw, 24px); text-shadow: 0 2px 0 #1a1446; }
+  .card { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; background: #1a1446b0; padding: 16px; }
+  .card[hidden] { display: none; }
+  h1 { margin: 0; font-size: clamp(24px, 6vw, 56px); line-height: 1.1; }
+  p { margin: 0; max-width: 46ch; }
+  button { font: inherit; font-weight: 700; min-height: 48px; padding: 0 26px; border: 0; border-radius: 8px; background: #ffc93d; color: #2b1a12; cursor: pointer; }
+  button:hover { background: #ffe071; }
+  :focus-visible { outline: 3px solid #8fe3ff; outline-offset: 3px; }
+  a { color: #ffd2a8; }
+  @media (max-width: 560px) { .card p { font-size: 13px; } }
+</style>
+</head>
+<body>
+<main class="game">
+  <canvas width="480" height="270" aria-label="Game: a bee running across flowers"></canvas>
+  <div class="score"><span id="now">0</span><span id="best"></span></div>
+  <div class="card" id="card">
+    <h1 id="title">Bee run</h1>
+    <p id="text">Hop from flower to flower, collect pollen and dodge the wasps.</p>
+    <button id="go">Start flying</button>
+  </div>
+</main>
+<p>Press space, or tap, to hop. Press again in the air to flap. <a href="https://github.com/saifctl">Back to saifctl</a></p>
+<script type="module">
+import { newWorld, step, jump, release, score, autopilot, SLICE } from "./world.js";
+import { draw } from "./draw.js";
+
+const $ = (id) => document.getElementById(id);
+const canvas = document.querySelector("canvas"), ctx = canvas.getContext("2d");
+const demo = new URLSearchParams(location.search).has("demo");
+let world = newWorld(), playing = false, last = 0, spare = 0, think = 0, sparks = [], endedAt = 0;
+
+// Private browsing can refuse storage; the game still works, it just forgets the best score.
+let best = 0;
+try { best = Number(localStorage.getItem("bee-run-best")) || 0; } catch {}
+const showBest = () => { $("best").textContent = best ? `best ${best}` : ""; };
+
+function start() {
+  world = newWorld();
+  sparks = [];
+  playing = true;
+  $("card").hidden = true;
+}
+
+function finish() {
+  playing = false;
+  endedAt = performance.now();
+  const points = score(world), record = !demo && points > best;
+  if (record) { best = points; try { localStorage.setItem("bee-run-best", best); } catch {} }
+  showBest();
+  $("title").textContent = `${points} points`;
+  $("text").textContent = `${world.why}, with ${world.pollen} pollen collected.${record ? " That's your best run." : ""}`;
+  $("go").textContent = "Fly again";
+  $("card").hidden = false;
+  $("go").focus();
+}
+
+function burst(event) {
+  const color = { pollen: "#ffe071", land: "#ffffff", flap: "#8fe3ff" }[event];
+  for (let i = 0; color && i < 6; i++) sparks.push({ x: 104 + Math.random() * 12, y: world.bee.y + 6, vx: Math.random() * 90 - 80, vy: -Math.random() * 70, life: 0.4, color });
+}
+
+function frame(now) {
+  // At most a tenth of a second at once, so coming back to the tab does not skip ahead.
+  spare += Math.min(0.1, (now - last) / 1000 || 0);
+  last = now;
+  for (; spare >= 1 / 120; spare -= 1 / 120) {
+    if (!playing) continue;
+    if (demo && (think -= 1 / 120) <= 0) { think = SLICE; autopilot(world); }
+    step(world, 1 / 120);
+    for (const s of sparks) { s.x += s.vx / 120; s.y += s.vy / 120; s.vy += 3; s.life -= 1 / 120; }
+    sparks = sparks.filter((s) => s.life > 0);
+    for (const event of world.events.splice(0)) event === "over" ? finish() : burst(event);
+  }
+  draw(ctx, world, sparks);
+  $("now").textContent = score(world);
+  requestAnimationFrame(frame);
+}
+
+// A short pause after a crash, so a late hop does not start the next run by accident.
+const press = () => { if (playing) jump(world); else if (performance.now() - endedAt > 500) start(); };
+canvas.addEventListener("pointerdown", press);
+addEventListener("pointerup", () => release(world));
+addEventListener("keydown", (e) => {
+  if (e.target.closest("a") || !["Space", "ArrowUp", "KeyW", "Enter"].includes(e.code)) return;
+  e.preventDefault();
+  if (!e.repeat) press();
+});
+addEventListener("keyup", (e) => { if (["Space", "ArrowUp", "KeyW"].includes(e.code)) release(world); });
+$("go").addEventListener("click", start);
+showBest();
+if (demo) start();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
